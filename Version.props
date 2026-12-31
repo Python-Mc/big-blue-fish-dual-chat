@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <CompanionInputMode Condition="'$(CompanionInputMode)' == ''">Ocr</CompanionInputMode>
+    <Version>1.2.0</Version>
+    <MacVersion>1.1.5</MacVersion>
+    <Version Condition="'$(RuntimeIdentifier)' == 'osx-arm64' Or '$(MSBuildProjectName)' == 'BigBlueFish.Mac'">$(MacVersion)</Version>
+    <!-- Keep the self-contained runtime; avoid CET startup failures on older Windows patches. -->
+    <CetCompat>false</CetCompat>
+    <CompanionEdition Condition="'$(CompanionEdition)' == ''">Standard</CompanionEdition>
+    <DefineConstants Condition="'$(CompanionEdition)' == 'Safe'">$(DefineConstants);COMPANION_SAFE</DefineConstants>
+    <AssemblyVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '-.*$', '')).0</AssemblyVersion>
+    <FileVersion>$(AssemblyVersion)</FileVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationVersion>$(AssemblyVersion)</ApplicationVersion>
+  </PropertyGroup>
+</Project>
