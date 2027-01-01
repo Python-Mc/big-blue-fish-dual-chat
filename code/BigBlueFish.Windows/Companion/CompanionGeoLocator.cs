@@ -27,7 +27,7 @@ internal static class CompanionGeoLocator
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://ipwho.is/");
-            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.1");
+            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.2");
             using var response = await Http.SendAsync(request, token);
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
@@ -48,7 +48,7 @@ internal static class CompanionGeoLocator
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.ip.sb/geoip");
-            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.1");
+            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.2");
             using var response = await Http.SendAsync(request, token);
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
@@ -66,7 +66,7 @@ internal static class CompanionGeoLocator
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://ipinfo.io/json");
-            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.1");
+            request.Headers.UserAgent.ParseAdd("BigBlueFish/1.2.2");
             using var response = await Http.SendAsync(request, token);
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
@@ -106,3 +106,4 @@ internal static class CompanionGeoLocator
         return best;
     }
 }
+

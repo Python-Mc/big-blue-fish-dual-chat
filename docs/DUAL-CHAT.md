@@ -2,6 +2,12 @@
 
 本仓库是 [Bai-Cute/big-blue-fish-desktop-pet](https://github.com/Bai-Cute/big-blue-fish-desktop-pet)（蓝色大肥鱼桌宠 1.2.0，MITNC-1.0）的社区改版，在上游代码之上加入了“双人格自主群聊”模块。原版功能（OCR 读屏陪聊、天气、新闻、106 个动作、冬装、MCP/ACP 等）全部保留。
 
+## v1.2.2 更新摘要（2027-01-01 · Issue 修复版）
+
+- **Issue #1 大小姐头发缝隙白块**：`tools/claude_sprites.py` 增加 `remove_interior_white`（被深色线稿包围、非橙色特效/米白服饰/皮肤的白色连通域迭代删除并羽化），缩放改为预乘 alpha 并在 512px 输出分辨率上清理；`assets/claude_v2/` 115 张重新生成。
+- **Issue #2 拖动后全屏点击仍移动大小姐**：`ClaudePetWindow.FinishDrag` 改为释放 `spriteHost` 自身的鼠标捕获并 `Mouse.Capture(null)`，补充 `spriteHost.LostMouseCapture` 与 `OnSpriteMove` 按键松开兜底。
+- **Issue #3 群聊窗口不可拖动**：`GroupChatInputWindow` 在面板 `frame` 上处理左键按下并 `DragMove()`，`IsInteractive` 排除按钮/输入框/勾选框/滚动条/下拉框等控件；标题栏和空白区域均可拖动。
+
 ## v1.2.1 更新摘要（2027-01-01）
 
 - **模型不内置 + 安装向导在线选装**：`deployment/ModelStore.cs` 改为 4 个可选模型目录（qwen35-2b / qwen35-4b-q3 即“3B 档”/ deepseek-r1-1.5b / deepseek-r1-7b，ModelScope 主源 + Hugging Face 回退，固定文件大小与 SHA256）；`ModelInstallWindow.cs` 重写为选装窗口（断点续传、校验、放弃下载、手动安装、先无模型启动、`--setup-model <id>` 自动开始）；安装包不再携带任何 GGUF。

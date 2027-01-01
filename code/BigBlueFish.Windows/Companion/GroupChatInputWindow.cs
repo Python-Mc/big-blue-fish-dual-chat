@@ -371,6 +371,9 @@ internal sealed class GroupChatInputWindow : Window
         };
         Content = frame;
 
+        // 无边框窗口：按住标题栏或面板空白处拖动窗口，控件上的点击不受影响
+        frame.MouseLeftButtonDown += OnWindowMouseDown;
+
         input.TextChanged += (_, _) =>
         {
             placeholder.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -390,6 +393,36 @@ internal sealed class GroupChatInputWindow : Window
         Closed += (_, _) => { if (closingForShutdown) { director.Changed -= OnDirectorChanged; director.StatusChanged -= OnStatusChanged; } };
         PositionNearCorner();
         Loaded += (_, _) => { input.Focus(); RefreshHistory(); };
+    }
+
+    private void OnWindowMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+        if (e.OriginalSource is DependencyObject src && IsInteractive(src)) return;
+        try { DragMove(); } catch (InvalidOperationException) { }
+        e.Handled = true;
+    }
+
+    private bool IsInteractive(DependencyObject d)
+    {
+        while (d != null && d != this)
+        {
+            if (d is System.Windows.Controls.Primitives.ButtonBase
+                or System.Windows.Controls.Primitives.TextBoxBase
+                or System.Windows.Controls.Primitives.ScrollBar
+                or System.Windows.Controls.Primitives.Thumb
+                or System.Windows.Controls.Primitives.Selector)
+                return true;
+            if (d is Visual or System.Windows.Media.Media3D.Visual3D)
+            {
+                d = VisualTreeHelper.GetParent(d);
+            }
+            else
+            {
+                d = LogicalTreeHelper.GetParent(d);
+            }
+        }
+        return false;
     }
 
     private void PositionNearCorner()

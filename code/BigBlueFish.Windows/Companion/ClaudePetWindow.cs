@@ -135,6 +135,7 @@ internal sealed class ClaudePetWindow : Window
         spriteHost.MouseMove += OnSpriteMove;
         spriteHost.MouseLeftButtonUp += OnSpriteUp;
         spriteHost.MouseRightButtonUp += OnSpriteRightUp;
+        spriteHost.LostMouseCapture += (_, _) => { if (dragging) FinishDrag(); };
         LostMouseCapture += (_, _) => { if (dragging) FinishDrag(); };
 
         var root = new Grid();
@@ -602,7 +603,13 @@ internal sealed class ClaudePetWindow : Window
 
     private void OnSpriteMove(object sender, MouseEventArgs e)
     {
-        if (!dragging || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!dragging) return;
+        // 鼠标在窗口外松开时可能收不到 MouseLeftButtonUp，这里兜底结束拖动并释放捕获
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            FinishDrag();
+            return;
+        }
         var p = Forms.Control.MousePosition;
         var dpi = VisualTreeHelper.GetDpi(this);
         double dx = (p.X - dragStartCursor.X) / dpi.DpiScaleX;
@@ -625,7 +632,10 @@ internal sealed class ClaudePetWindow : Window
     {
         if (!dragging) return;
         dragging = false;
+        // 捕获挂在 spriteHost 上，必须由它自身释放，否则之后点击屏幕任何位置都会被它继续当作拖动
+        if (spriteHost.IsMouseCaptured) spriteHost.ReleaseMouseCapture();
         if (IsMouseCaptured) ReleaseMouseCapture();
+        Mouse.Capture(null);
         if (dragMoved)
         {
             ClampToWorkArea();
