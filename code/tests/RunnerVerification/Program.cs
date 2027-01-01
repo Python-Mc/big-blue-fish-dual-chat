@@ -231,9 +231,9 @@ internal static class Program
             File.WriteAllText(modePath, "gpu-access-violation"); await brain.WarmUp();
             Check(brain.RunnerPid != null && brain.Status.Contains("CPU兼容模式"), "bare GPU access violation without stderr falls back to CPU");
             brain.Stop(); Check(children.All(Exited), "bare crash fallback leaves no processes");
-            Check(CompanionBrain.GpuMicroBatch("Vulkan0: Arc (18409 MiB, 17000 MiB free)") == 2048, "high-memory GPU preserves verified microbatch");
+            Check(CompanionBrain.GpuMicroBatch("Vulkan0: Arc (18409 MiB, 17000 MiB free)") == 512, "high-memory GPU caps microbatch at 512 for low-memory mode");
             Check(CompanionBrain.GpuMicroBatch("Vulkan0: AMD (8886 MiB, 8441 MiB free)\nVulkan1: RTX3050 (3979 MiB, 3382 MiB free)") == 128, "smallest reported device budget protects mixed laptop GPUs");
-            Check(CompanionBrain.GpuMicroBatch("Vulkan0: GPU (8192 MiB, 6000 MiB free)") == 512, "medium free-memory budget uses intermediate compute buffer");
+            Check(CompanionBrain.GpuMicroBatch("Vulkan0: GPU (8192 MiB, 6000 MiB free)") == 256, "medium free-memory budget uses intermediate compute buffer");
 
             var content = "前台应用：Code\n窗口正文：蓝色大肥鱼项目，正在修改 CompanionBrain.cs";
             var request = CompanionBrain.SpeechRequest(content);

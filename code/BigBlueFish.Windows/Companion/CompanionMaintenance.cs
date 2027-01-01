@@ -13,12 +13,12 @@ public partial class MainWindow
     private UpdateWindow? updateWindow;
     private AvailableUpdate? availableUpdate;
     private string updateStatus = "";
-    private void OpenModelInstaller()
+    private void OpenModelInstaller(string? presetModelId = null, bool autoStart = false)
     {
         if (exitAnimation || companionClosed) return;
         if (modelInstaller != null) { modelInstaller.Activate(); return; }
         InvalidateSpeechRequests(true);
-        var dialog = modelInstaller = new ModelInstallWindow(Environment.CurrentDirectory);
+        var dialog = modelInstaller = new ModelInstallWindow(Environment.CurrentDirectory, presetModelId: presetModelId, autoStart: autoStart);
         if (companionSettings?.IsVisible == true) dialog.Owner = companionSettings;
         dialog.Closed += (_, _) => {
             if (modelInstaller == dialog) modelInstaller = null;
@@ -28,6 +28,17 @@ public partial class MainWindow
             nextSpeech = DateTime.UtcNow.AddSeconds(20);
         };
         dialog.Show();
+    }
+
+    private static string? StartupModelRequest()
+    {
+        var args = App.Args;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--setup-model" && i + 1 < args.Length) return args[i + 1];
+            if (args[i].StartsWith("--setup-model=", StringComparison.OrdinalIgnoreCase)) return args[i]["--setup-model=".Length..];
+        }
+        return null;
     }
 
     private async Task CheckForUpdates(bool interactive)

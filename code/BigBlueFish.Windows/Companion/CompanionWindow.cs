@@ -239,6 +239,16 @@ public partial class MainWindow
             InstallCompanionHook();
             await LoadCompanionAnimations();
             InitializeClaudePet();
+            if (preferences.WeatherAutoLocate)
+                _ = AutoLocateWeatherAsync();
+            // 安装器/安装向导传入 --setup-model <id>：首次启动时直接打开选装窗口并自动开始下载。
+            var setupModel = StartupModelRequest();
+            if (!brain.ModelAvailable && !App.Args.Contains("--test-mode"))
+            {
+                if (setupModel != null) OpenModelInstaller(setupModel, true);
+                else if (BigBlueFish.Deployment.ModelStore.ReadSelection(Environment.CurrentDirectory) == null)
+                    OpenModelInstaller(); // 安装包不内置模型：首次启动且没有选择记录时，直接弹出在线选装窗口
+            }
             if (preferences.CheckUpdatesOnStartup && !App.Args.Contains("--test-mode"))
             {
                 await Task.Delay(3000);
@@ -603,7 +613,9 @@ public partial class MainWindow
         {
             diagnosticAt = now.AddSeconds(1);
             var hwnd = new WindowInteropHelper(this).Handle;
-            File.WriteAllText("test-status.json", System.Text.Json.JsonSerializer.Serialize(new { ready = companionReady, visible = IsVisible, hiddenByUser, fullscreenHidden, fullscreen = CompanionNative.IsFullscreen(), onAC = CompanionNative.OnAC, runner = brain.RunnerPid, busy = brain.Busy, status = brain.Status, hwnd = hwnd.ToInt64(), foreground = CompanionNative.GetForegroundWindow().ToInt64(), startupForeground = startupForeground.ToInt64(), style = CompanionNative.GetStyle(hwnd, -20).ToInt64(), Left, Top, Width, Height, bubble = bubbleText.Text, bubbleVisible = bubble.Visibility == Visibility.Visible, loadingVisible = loadingIndicator.Visibility == Visibility.Visible, bubbleDurationIndex = preferences.BubbleDurationIndex, bubbleRemainingSeconds = bubbleUntil == DateTime.MaxValue ? -1 : Math.Max(0, (bubbleUntil - now).TotalSeconds), action = currentAction, animationPhase, animationFrames = videoPlayer?.Frames, animationSeconds = videoPlayer?.PositionSeconds, animationInterval = preferences.AnimationIntervalSeconds, workRecognitionEnabled = false }));
+            var me = System.Diagnostics.Process.GetCurrentProcess();
+            me.Refresh();
+            File.WriteAllText("test-status.json", System.Text.Json.JsonSerializer.Serialize(new { ready = companionReady, visible = IsVisible, hiddenByUser, fullscreenHidden, fullscreen = CompanionNative.IsFullscreen(), onAC = CompanionNative.OnAC, runner = brain.RunnerPid, runnerMb = brain.RunnerMemoryMb, memMb = me.WorkingSet64 / 1048576, privateMb = me.PrivateMemorySize64 / 1048576, busy = brain.Busy, status = brain.Status, hwnd = hwnd.ToInt64(), foreground = CompanionNative.GetForegroundWindow().ToInt64(), startupForeground = startupForeground.ToInt64(), style = CompanionNative.GetStyle(hwnd, -20).ToInt64(), Left, Top, Width, Height, bubble = bubbleText.Text, bubbleVisible = bubble.Visibility == Visibility.Visible, loadingVisible = loadingIndicator.Visibility == Visibility.Visible, bubbleDurationIndex = preferences.BubbleDurationIndex, bubbleRemainingSeconds = bubbleUntil == DateTime.MaxValue ? -1 : Math.Max(0, (bubbleUntil - now).TotalSeconds), action = currentAction, animationPhase, animationFrames = videoPlayer?.Frames, animationSeconds = videoPlayer?.PositionSeconds, animationInterval = preferences.AnimationIntervalSeconds, workRecognitionEnabled = false }));
             if (File.Exists("test-command.txt"))
             {
                 var command = File.ReadAllText("test-command.txt").Trim();
@@ -718,10 +730,18 @@ public partial class MainWindow
                 InvalidateSpeechRequests(true);
             ClearCompanionModelReply();
         }
-        else if (!sleeping && !AgentDailyActive && modelInstaller == null && preferences.ModelEnabled && brain.ModelAvailable && !speechRequestPending && !brain.Busy && brain.RunnerPid == null && now >= nextWarmup)
+        else
         {
-            nextWarmup = now.AddMinutes(2);
-            _ = brain.WarmUp();
+            // 闲时卸载：4 分钟没有生成需求就停掉 llama-server 并回收工作集，下次发消息时自动唤醒。
+            if (!brain.Busy && brain.RunnerPid != null)
+                brain.UnloadIfIdle(TimeSpan.FromMinutes(4));
+            if (!sleeping && !AgentDailyActive && modelInstaller == null && preferences.ModelEnabled && brain.ModelAvailable
+                && !speechRequestPending && !brain.Busy && brain.RunnerPid == null && now >= nextWarmup
+                && now - brain.LastActivityUtc < TimeSpan.FromMinutes(2))
+            {
+                nextWarmup = now.AddMinutes(2);
+                _ = brain.WarmUp();
+            }
         }
 
         UpdateCompanionVisibility();
@@ -827,15 +847,17 @@ public partial class MainWindow
         menu.Opening += (_, _) => {
             lastExternalForeground = CompanionNative.ResolveSpeechForeground(CompanionNative.GetForegroundWindow(), lastExternalForeground);
             menu.Items[0].Text = IsVisible ? "隐藏桌宠" : "显示桌宠";
-            foreach (int index in new[] { 3, 4 }) if (menu.Items.Count > index) menu.Items[index].Enabled = true;
+            if (menu.Items.Count > 3) menu.Items[3].Text = groupStore?.ClaudeVisible == true ? "隐藏大小姐" : "显示大小姐";
+            foreach (int index in new[] { 4, 5 }) if (menu.Items.Count > index) menu.Items[index].Enabled = true;
         };
         menu.Items.Add("显示桌宠", null, (_, _) => Dispatcher.Invoke(() => { if (IsVisible) HideCompanion(); else RestoreCompanion(); }));
         menu.Items.Add("设置", null, (_, _) => Dispatcher.Invoke(OpenCompanionSettings));
         menu.Items.Add("群聊…", null, (_, _) => Dispatcher.Invoke(OpenGroupChatInput));
+        menu.Items.Add("隐藏大小姐", null, (_, _) => Dispatcher.Invoke(ToggleClaudeVisible));
         menu.Items.Add("天气", null, async (_, _) => await Dispatcher.InvokeAsync(SpeakCompanionWeather).Task.Unwrap());
         menu.Items.Add("吐字测试", null, async (_, _) => await Dispatcher.InvokeAsync(SpeakCompanionTest).Task.Unwrap());
         menu.Items.Add("关闭桌宠", null, (_, _) => Dispatcher.Invoke(() => base.Close()));
-        string[] icons = ["\uE7F4", "\uE713", "\uE8BD", "\uE706", "\uE8F2", "\uE8BB"];
+        string[] icons = ["\uE7F4", "\uE713", "\uE8BD", "\uE8A7", "\uE706", "\uE8F2", "\uE8BB"];
         for (int index = 0; index < menu.Items.Count; index++) menu.Items[index].Tag = icons[index];
         using var sourceIcon = new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory, "BigBlueFish.ico"));
         notifyIcon = new CompanionTrayIcon

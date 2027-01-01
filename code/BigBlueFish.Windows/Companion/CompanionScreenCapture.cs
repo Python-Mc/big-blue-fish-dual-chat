@@ -129,7 +129,7 @@ internal static class CompanionScreenCapture
 
     /// <summary>Captures only the monitor that hosts the given window (or the primary monitor),
     /// at native resolution up to maxDimension, so OCR on a 1080p screen sees readable text.</summary>
-    internal static CompanionWindowImage? CaptureMonitor(IntPtr foregroundHandle, int maxDimension = 2560)
+    internal static CompanionWindowImage? CaptureMonitor(IntPtr foregroundHandle, int maxDimension = 1600)
     {
         using var dpi = new CaptureDpiScope();
         var virtualScreen = System.Windows.Forms.SystemInformation.VirtualScreen;
@@ -152,8 +152,9 @@ internal static class CompanionScreenCapture
         }
         using var normalized = Resize(bitmap, maxDimension);
         using var output = new MemoryStream();
-        normalized.Save(output, ImageFormat.Png);
-        return new("data:image/png;base64," + Convert.ToBase64String(output.ToArray()), normalized.Width, normalized.Height);
+        // 低配笔电优化：默认 1600px + JPEG，比原来 2560px PNG 的 Base64 小一个数量级。
+        normalized.Save(output, ImageFormat.Jpeg);
+        return new("data:image/jpeg;base64," + Convert.ToBase64String(output.ToArray()), normalized.Width, normalized.Height);
     }
 
     internal static CompanionWindowImage? CaptureScreen(int maxDimension = 4096)

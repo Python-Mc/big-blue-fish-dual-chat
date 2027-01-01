@@ -57,6 +57,7 @@ internal static class CompanionOcr
             await writer.StoreAsync().AsTask(token).ConfigureAwait(false);
             writer.DetachStream();
         }
+        Array.Clear(bytes);
         stream.Seek(0);
         var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token).ConfigureAwait(false);
         uint maximum = OcrEngine.MaxImageDimension;

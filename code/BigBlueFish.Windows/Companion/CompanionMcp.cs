@@ -208,7 +208,7 @@ public partial class MainWindow
     private void RefreshMcpMenuAvailability()
     {
         if (companionContextMenu != null) foreach (int index in new[] { 1, 2 }) if (companionContextMenu.Items[index] is MenuItem item) item.IsEnabled = true;
-        if (notifyIcon?.ContextMenuStrip != null) foreach (int index in new[] { 2, 3 }) notifyIcon.ContextMenuStrip.Items[index].Enabled = true;
+        if (notifyIcon?.ContextMenuStrip != null) foreach (int index in new[] { 2, 4 }) notifyIcon.ContextMenuStrip.Items[index].Enabled = true;
     }
     private void ShowMcpSpeech(string text, bool agentReply = true)
     {

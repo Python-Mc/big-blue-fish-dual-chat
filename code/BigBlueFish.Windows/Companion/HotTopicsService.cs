@@ -34,8 +34,19 @@ internal sealed class HotTopicsService
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(20);
     private const string SourceUrl = "https://top.baidu.com/board?tab=realtime";
+    private const string BoardApi = "https://top.baidu.com/api/board?platform=pc&sa=pcindex_entry";
     private const string SourceName = "百度热搜";
     private const int MaxItems = 12;
+    private static readonly System.Net.Http.HttpClient Http = CreateHttp();
+    private int rotation;
+
+    private static System.Net.Http.HttpClient CreateHttp()
+    {
+        var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125 Safari/537.36");
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json,text/plain,*/*");
+        return http;
+    }
 
     private readonly string cachePath;
     private readonly string profileDir;
@@ -77,6 +88,14 @@ internal sealed class HotTopicsService
     internal IReadOnlyList<HotTopicItem> Current => snapshot?.Items ?? (IReadOnlyList<HotTopicItem>)Array.Empty<HotTopicItem>();
 
     internal string UpdatedText => snapshot?.Updated ?? "";
+    internal string StatusText => !string.IsNullOrEmpty(LastError)
+        ? "热点获取失败：" + LastError + (snapshot != null && snapshot.Items.Count > 0 ? "（沿用 " + snapshot.Updated + " 的缓存）" : "")
+        : IsFresh ? $"{LastSource} {snapshot!.Items.Count} 条 · {UpdatedText} 更新" : "热点尚未获取";
+
+    /// <summary>轮换给模型看的热点条目（一次 4 条），让“换一组”真的换内容。</summary>
+    internal void Rotate() => rotation++;
+    internal int Rotation => rotation;
+    internal int TotalCount => Current.Count;
 
     /// <summary>超过 20 分钟才重新抓；同一时间只允许一个抓取任务。</summary>
     internal async Task RefreshIfStaleAsync()
@@ -99,23 +118,61 @@ internal sealed class HotTopicsService
         lastAttemptUtc = DateTime.UtcNow;
         try
         {
-            string? edge = FindEdge();
-            if (edge == null) { LastError = "未找到 Edge"; return; }
-            string? html = await DumpDomAsync(edge, SourceUrl, TimeSpan.FromSeconds(80));
-            if (string.IsNullOrEmpty(html)) { LastError = "Edge 抓取超时或为空"; return; }
-            var items = ParseBaidu(html);
-            if (items.Count == 0) { LastError = "页面里没有解析到热搜条目"; return; }
-            snapshot = new HotTopicsSnapshot { Updated = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Source = SourceName, Items = items };
+            // 快速路径：直接请求百度热搜 JSON 接口（约 1 秒）；失败再用 Edge 无头抓 HTML（超时 18 秒）。
+            var items = await FetchBoardApiAsync();
+            string source = SourceName + " · 接口";
+            if (items.Count == 0)
+            {
+                string? edge = FindEdge();
+                if (edge == null) { LastError = "接口未取到条目，且未找到 Edge"; return; }
+                string? html = await DumpDomAsync(edge, SourceUrl, TimeSpan.FromSeconds(18));
+                if (!string.IsNullOrEmpty(html)) items = ParseBaidu(html);
+                source = SourceName + " · 网页";
+            }
+            if (items.Count == 0) { LastError = "没有解析到热搜条目"; return; }
+            snapshot = new HotTopicsSnapshot { Updated = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Source = source, Items = items };
             snapshotUtc = DateTime.UtcNow;
             LastError = null;
             try { File.WriteAllText(cachePath, JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Net.Http.HttpRequestException or TaskCanceledException or JsonException)
         {
             LastError = e.Message;
         }
         finally { Interlocked.Exchange(ref refreshing, 0); }
+    }
+
+    private static async Task<List<HotTopicItem>> FetchBoardApiAsync()
+    {
+        var items = new List<HotTopicItem>();
+        try
+        {
+            using var response = await Http.GetAsync(BoardApi);
+            response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (!doc.RootElement.TryGetProperty("data", out var data) || !data.TryGetProperty("cards", out var cards) || cards.ValueKind != JsonValueKind.Array)
+                return items;
+            var seen = new HashSet<string>();
+            foreach (var card in cards.EnumerateArray())
+            {
+                if (!card.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) continue;
+                foreach (var entry in content.EnumerateArray())
+                {
+                    if (items.Count >= MaxItems) return items;
+                    string title = entry.TryGetProperty("word", out var w) ? (w.GetString() ?? "") : "";
+                    if (string.IsNullOrWhiteSpace(title) && entry.TryGetProperty("query", out var q)) title = q.GetString() ?? "";
+                    title = title.Trim();
+                    if (title.Length < 2 || !seen.Add(title)) continue;
+                    if (SkipRx.IsMatch(title)) continue;
+                    string desc = entry.TryGetProperty("desc", out var d) ? CleanDesc(d.GetString() ?? "") : "";
+                    if (SkipRx.IsMatch(desc)) desc = "";
+                    items.Add(new HotTopicItem { Title = title, Desc = desc });
+                }
+            }
+        }
+        catch (Exception e) when (e is System.Net.Http.HttpRequestException or TaskCanceledException or JsonException) { }
+        return items;
     }
 
     internal static string? FindEdge()
@@ -220,11 +277,13 @@ internal sealed class HotTopicsService
         if (list.Count == 0) return "";
         var sb = new StringBuilder();
         sb.Append("【今日热点（").Append(snapshot?.Updated ?? "").Append(" 热搜，闲聊可引用）】\n");
+        int start = list.Count > 0 ? ((rotation * maxItems) % list.Count + list.Count) % list.Count : 0;
         int i = 1;
-        foreach (var item in list.Take(maxItems))
+        for (int n = 0; n < list.Count && n < maxItems; n++)
         {
+            var item = list[(start + n) % list.Count];
             sb.Append(i++).Append(". ").Append(item.Title);
-            if (!string.IsNullOrEmpty(item.Desc)) sb.Append("：").Append(item.Desc.Length > 36 ? item.Desc[..36] + "…" : item.Desc);
+            if (!string.IsNullOrEmpty(item.Desc)) sb.Append("：").Append(item.Desc.Length > 40 ? item.Desc[..40] + "…" : item.Desc);
             sb.Append('\n');
         }
         return sb.ToString().TrimEnd('\n');

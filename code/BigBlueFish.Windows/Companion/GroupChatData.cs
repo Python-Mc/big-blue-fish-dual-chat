@@ -20,15 +20,15 @@ internal sealed class GroupChatStore
 {
     public bool Enabled { get; set; } = true;
     public bool IdleChatter { get; set; } = true;
-    public int IdleSeconds { get; set; } = 32;
+    public int IdleSeconds { get; set; } = 90;
     public bool PortalEnabled { get; set; } = true;
     public bool HotTopicsEnabled { get; set; } = true;
     public bool ScreenAwarenessEnabled { get; set; } = true;
-    public int ScreenIntervalSeconds { get; set; } = 90;
+    public int ScreenIntervalSeconds { get; set; } = 180;
     public bool ClaudeVisible { get; set; } = true;
     public double? ClaudeLeft { get; set; }
     public double? ClaudeTop { get; set; }
-    public double Temperature { get; set; } = 0.75;
+    public double Temperature { get; set; } = 0.65;
     public List<GroupChatEntry> History { get; set; } = new();
     public string Summary { get; set; } = "";
     [JsonIgnore] internal string SavePath { get; set; } = "group-chat.json";
@@ -43,9 +43,12 @@ internal sealed class GroupChatStore
                 s.History ??= new();
                 s.History = s.History.Where(e => e != null && !string.IsNullOrWhiteSpace(e.Text)).ToList();
                 s.Summary ??= "";
-                s.IdleSeconds = Math.Clamp(s.IdleSeconds, 8, 3600);
-                s.ScreenIntervalSeconds = Math.Clamp(s.ScreenIntervalSeconds, 20, 3600);
-                s.Temperature = double.IsFinite(s.Temperature) ? Math.Clamp(s.Temperature, 0.4, 1.1) : 0.75;
+                // 旧版默认值迁移：32 秒过于频繁会一直保活 llama-server 烧内存；看屏 90 秒太耗资源。
+                if (s.IdleSeconds == 32) s.IdleSeconds = 90;
+                if (s.ScreenIntervalSeconds == 90) s.ScreenIntervalSeconds = 180;
+                s.IdleSeconds = Math.Clamp(s.IdleSeconds, 30, 3600);
+                s.ScreenIntervalSeconds = Math.Clamp(s.ScreenIntervalSeconds, 60, 3600);
+                s.Temperature = double.IsFinite(s.Temperature) ? Math.Clamp(s.Temperature, 0.4, 1.1) : 0.65;
                 if (s.History.Count > GroupChatLimits.ContextCount)
                     s.History = s.History.TakeLast(GroupChatLimits.ContextCount).ToList();
                 if (s.ClaudeLeft.HasValue && !double.IsFinite(s.ClaudeLeft.Value)) s.ClaudeLeft = null;
@@ -246,6 +249,8 @@ internal static class GroupChatReplyParser
     internal static (string Emotion, string Text) Parse(string? raw)
     {
         string s = RegexPatterns.ThinkTag.Replace(raw ?? "", "", 1).Trim();
+        int closeThink = s.LastIndexOf("</think>", StringComparison.OrdinalIgnoreCase);
+        if (closeThink >= 0) s = s[(closeThink + "</think>".Length)..].Trim();
         s = RegexPatterns.CodeFence.Replace(s, "").Trim();
         string emotion = "neutral", text = "";
         bool hadJsonObject = false;

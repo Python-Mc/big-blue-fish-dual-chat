@@ -84,6 +84,40 @@ internal sealed class CompanionBrain : IDisposable
     internal const string InputMode = "Vision";
 #endif
     internal int? RunnerPid => runner is { HasExited: false } ? runner.Id : null;
+    internal long RunnerMemoryMb
+    {
+        get
+        {
+            try { if (runner is { HasExited: false } p) { p.Refresh(); return p.WorkingSet64 / 1048576; } return 0; } catch { return 0; }
+        }
+    }
+    internal DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
+    internal void TouchActivity() => LastActivityUtc = DateTime.UtcNow;
+
+    /// <summary>闲时卸载：连续 idle 无生成需求时停掉 llama-server 并回收本进程工作集，下次需要时按需再加载。</summary>
+    internal bool UnloadIfIdle(TimeSpan idle)
+    {
+        if (runner == null || Busy || DateTime.UtcNow - LastActivityUtc < idle) return false;
+        StopRunner();
+        Status = "本地模型已休眠（发消息时自动唤醒）";
+        TrimMemory();
+        return true;
+    }
+
+    internal static void TrimMemory()
+    {
+        try
+        {
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1));
+        }
+        catch { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr minimumWorkingSetSize, IntPtr maximumWorkingSetSize);
     // Temporary experiment: show streamed model output as it arrives.
     internal static bool StreamingResponses { get; set; } = true;
 
@@ -111,7 +145,7 @@ internal sealed class CompanionBrain : IDisposable
     {
         var memory = DeviceMemory(devices).Cast<Match>().Select(m => long.Parse(m.Groups[2].Value)).ToArray();
         long available = memory.Length == 0 ? 0 : memory.Min();
-        return available >= 8192 ? 2048 : available >= 4096 ? 512 : 128;
+        return available >= 8192 ? 512 : available >= 4096 ? 256 : 128;
     }
     internal JsonElement? LastTimings { get; private set; }
     private string ReadyStatus(string text) => usingCpuFallback ? text + "（CPU兼容模式）" : text;
@@ -179,6 +213,8 @@ internal sealed class CompanionBrain : IDisposable
     internal static string Clean(string text)
     {
         text = Regex.Replace(text, @"<think>[\s\S]*?</think>", "", RegexOptions.IgnoreCase);
+        int lastClose = text.LastIndexOf("</think>", StringComparison.OrdinalIgnoreCase);
+        if (lastClose >= 0) text = text[(lastClose + "</think>".Length)..];
         if (text.Contains("<think>", StringComparison.OrdinalIgnoreCase))
             return "";
         text = Regex.Replace(text, @"\s+", " ").Trim().Trim('"', '“', '”');
@@ -296,22 +332,22 @@ internal sealed class CompanionBrain : IDisposable
             port.ToString(),
             "-c",
 #if COMPANION_OCR
-            "8192",
+            "2048",
 #else
-            VisionAvailable ? "8192" : "2048",
+            VisionAvailable ? "4096" : "2048",
 #endif
             "-ngl",
             gpu ? "auto" : "0",
             "--fit",
             gpu ? "on" : "off",
             "-ub",
-            (gpu ? microBatch : 512).ToString(),
+            (gpu ? microBatch : 128).ToString(),
             "-b",
-            "2048",
+            "512",
             "-fa",
             "off",
             "-t",
-            "4",
+            "3",
             "--parallel",
             "1",
             "--no-webui",
@@ -321,7 +357,7 @@ internal sealed class CompanionBrain : IDisposable
             "--reasoning",
             "off",
             "--cache-ram",
-            "512"
+            "64"
         };
         if (gpu) { arguments.Add("--fit-target"); arguments.Add(microBatch >= 2048 ? "1024" : microBatch >= 512 ? "768" : "384"); }
         if (!gpu) { arguments.Add("--device"); arguments.Add("none"); }
@@ -402,6 +438,7 @@ internal sealed class CompanionBrain : IDisposable
                         loadingToken.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(runner, process)) throw new OperationCanceledException(token);
                         runnerReady = true;
+                        TouchActivity();
                         DiagnosticLog.Write(DiagnosticEvent.RunnerReady, kind: gpu ? "GPU" : "CPU");
                         return;
                     }
@@ -462,6 +499,7 @@ internal sealed class CompanionBrain : IDisposable
         var generationWatch = Stopwatch.StartNew();
         DiagnosticLog.Write(DiagnosticEvent.SpeechStarted, kind: "weather");
         Busy = true;
+        TouchActivity();
         active = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var token = active.Token;
         try
@@ -507,6 +545,7 @@ internal sealed class CompanionBrain : IDisposable
         if (Busy || disposed || token.IsCancellationRequested || !CanRunOnCurrentPower)
             return "";
         Busy = true;
+        TouchActivity();
         active = CancellationTokenSource.CreateLinkedTokenSource(token);
         active.CancelAfter(TimeSpan.FromSeconds(210));
         var runToken = active.Token;
@@ -538,6 +577,7 @@ internal sealed class CompanionBrain : IDisposable
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(runToken));
             if (document.RootElement.TryGetProperty("timings", out var timings)) LastTimings = timings.Clone();
             Status = ReadyStatus("本地模型就绪");
+            TouchActivity();
             return document.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
         }
         catch (OperationCanceledException)
@@ -557,6 +597,7 @@ internal sealed class CompanionBrain : IDisposable
             Busy = false;
             active?.Dispose();
             active = null;
+            TouchActivity();
             if (!CanRunOnCurrentPower) StopRunner();
         }
     }
@@ -944,6 +985,7 @@ internal sealed class CompanionBrain : IDisposable
         if (disposed || Busy || RunnerPid != null || !CanRunOnCurrentPower)
             return;
         Busy = true;
+        TouchActivity();
         active = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         try
         {

@@ -69,11 +69,29 @@ public partial class MainWindow
     private void SetClaudeVisible(bool visible)
     {
         if (groupStore == null) return;
+        bool wasVisible = groupStore.ClaudeVisible;
         groupStore.ClaudeVisible = visible;
         groupStore.Save();
-        if (!visible) claudePet?.NotifyBubbleClosed();
+        if (!visible)
+        {
+            claudePet?.NotifyBubbleClosed();
+            if (wasVisible)
+                ShowCompanionNotice("主人，大小姐先躲起来啦～想叫她回来：右键鱼鱼、托盘菜单，或群聊窗里勾选「显示大小姐」就行。", manual: true);
+        }
+        else if (wasVisible == false)
+        {
+            claudePet?.PrepareShow();
+        }
         SyncClaudeVisibility();
+        if (visible && claudePet != null)
+        {
+            claudePet.Topmost = true;
+            claudePet.PrepareShow();
+            groupInput?.RefreshClaudeToggle();
+        }
     }
+
+    private void ToggleClaudeVisible() => SetClaudeVisible(!(groupStore?.ClaudeVisible ?? false));
 
     private void TickGroupChat(DateTime now)
     {
@@ -99,6 +117,9 @@ public partial class MainWindow
                     portalEnabled = groupStore.PortalEnabled,
                     multiScreen = PortalScreens.HasMultiple(),
                     idleSeconds = groupStore.IdleSeconds,
+                    modelPid = brain.RunnerPid,
+                    modelMemMb = brain.RunnerMemoryMb,
+                    geoStatus = weatherGeoStatus,
                     hotTopicsEnabled = groupStore.HotTopicsEnabled,
                     hotCount = hotTopics?.Current.Count ?? 0,
                     hotUpdated = hotTopics?.UpdatedText ?? "",
@@ -287,7 +308,7 @@ public partial class MainWindow
         if (claudePet == null || text.Length == 0) return;
         if (!claudePet.IsVisible)
         {
-            if (groupStore.Enabled && groupStore.ClaudeVisible) claudePet.ShowPet(true);
+            if (groupStore.Enabled && groupStore.ClaudeVisible) { claudePet.PrepareShow(); claudePet.ShowPet(true); }
             else return;
         }
         claudePet.Speak(text, emotion);
@@ -298,7 +319,7 @@ public partial class MainWindow
     internal void OpenGroupChatInput()
     {
         if (groupChat == null) return;
-        if (groupInput == null) groupInput = new GroupChatInputWindow(groupChat);
+        if (groupInput == null) groupInput = new GroupChatInputWindow(groupChat, SetClaudeVisible, () => groupStore.ClaudeVisible);
         groupInput.ShowInput();
     }
 

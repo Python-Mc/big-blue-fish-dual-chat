@@ -2,7 +2,20 @@
 
 本仓库是 [Bai-Cute/big-blue-fish-desktop-pet](https://github.com/Bai-Cute/big-blue-fish-desktop-pet)（蓝色大肥鱼桌宠 1.2.0，MITNC-1.0）的社区改版，在上游代码之上加入了“双人格自主群聊”模块。原版功能（OCR 读屏陪聊、天气、新闻、106 个动作、冬装、MCP/ACP 等）全部保留。
 
-## 新功能一览
+## v1.2.1 更新摘要（2027-01-01）
+
+- **模型不内置 + 安装向导在线选装**：`deployment/ModelStore.cs` 改为 4 个可选模型目录（qwen35-2b / qwen35-4b-q3 即“3B 档”/ deepseek-r1-1.5b / deepseek-r1-7b，ModelScope 主源 + Hugging Face 回退，固定文件大小与 SHA256）；`ModelInstallWindow.cs` 重写为选装窗口（断点续传、校验、放弃下载、手动安装、先无模型启动、`--setup-model <id>` 自动开始）；安装包不再携带任何 GGUF。
+- **点名 @**：`GroupChatDirector.ParseExplicitMentions` 优先解析 `@鱼鱼/@大小姐/@Claude` 并只让被点名者回答；未显式 @ 时只叫一个名字也只由该人接话，被点名者失败最多重试 3 次而不换人。
+- **先答后演**：回主人使用独立 `DirectRules` 提示词、低随机参数、最多 6 条上下文；`LocalFactAnswer` 本地确定性回答算术（四则/括号/乘方）、日期、星期与当前时间；直接回答不受“和历史相似”查重误杀，只拦完全重复上一句。
+- **自主闲聊质量**：过滤无信息量短句，每次只注入热点或屏幕之一，默认温度 0.65、间隔 90 秒、看屏 180 秒；旧配置值 32/90 自动迁移。
+- **大小姐去贴纸化与动画**：`tools/claude_sprites.py` 生成 `assets/claude_v2/`（去白边贴纸框、去漂浮星星爱心、统一 512px 身高）；`ClaudePetWindow` 优先加载 v2，新增脚底阴影、呼吸伸缩、重心摇摆/微倾，走路换 `run_away` 立绘并叠加步态压扁拉伸。
+- **隐藏可恢复**：`CompanionMenus` 右键菜单与托盘菜单新增「隐藏/显示大小姐」，`GroupChatInputWindow` 第三行新增「显示大小姐」勾选框；恢复时 `PrepareShow` 校准位置并重置计时。
+- **天气自动定位**：新增 `CompanionGeoLocator.cs`（ipwho.is → api.ip.sb → ipinfo.io，取经纬度后匹配内置最近区县）；`CompanionWeatherLocation.cs` 启动时自动定位并保存；设置页可关闭自动定位、手动覆盖或「立即自动定位」；旧用户手动选过的非默认地点会保留并关闭自动定位。
+- **今日热点**：`HotTopicsService` 优先请求百度热搜 JSON 接口（约 1 秒），失败退回 Edge（超时 18 秒），支持 `Rotate()` 换一组、`StatusText` 展示来源/条数/失败原因；群聊窗新增「刷新热点」「换一组」按钮。
+- **内存与低配**：llama-server `-c 2048`、`-b 512`、`-ub 128/256/512`、`-t 3`、`--cache-ram 64`；看屏截图 1600px JPEG；`CompanionBrain.UnloadIfIdle(4 分钟)` 卸载模型并 `TrimMemory()`；预热不再无条件每 2 分钟重载；诊断输出增加 `memMb / privateMb / runnerMb / modelMemMb / geoStatus`。
+- **许可与版本**：`Version.props` 1.2.1；`assets/claude_v2/NOTICE.md` 补充 CC BY-NC-SA 4.0 衍生署名；README / 使用说明 / 安装器脚本同步。
+
+## 新功能一览（含 v1.2.0 基线）
 
 | 功能 | 说明 |
 | --- | --- |

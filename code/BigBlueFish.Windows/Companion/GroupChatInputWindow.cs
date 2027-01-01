@@ -26,6 +26,14 @@ internal sealed class GroupChatInputWindow : Window
     private readonly CheckBox hotTopicsBox;
     private readonly TextBox screenSecondsBox;
     private readonly CheckBox screenBox;
+    private readonly CheckBox claudeBox;
+    private readonly Action<bool>? setClaudeVisible;
+    private readonly Func<bool>? getClaudeVisible;
+    private readonly TextBlock hotStatusText = new()
+    {
+        FontSize = 11.5, Foreground = Brushes.SlateGray, VerticalAlignment = VerticalAlignment.Center,
+        TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Margin = new Thickness(8, 0, 0, 0)
+    };
     private int shownVersion = -1;
     private bool closingForShutdown;
 
@@ -36,9 +44,11 @@ internal sealed class GroupChatInputWindow : Window
     private static readonly SolidColorBrush FishBubble = new(Color.FromRgb(0xEA, 0xF2, 0xFF));
     private static readonly SolidColorBrush ClaudeBubble = new(Color.FromRgb(0xFD, 0xEF, 0xE6));
 
-    internal GroupChatInputWindow(GroupChatDirector director)
+    internal GroupChatInputWindow(GroupChatDirector director, Action<bool>? setClaudeVisible = null, Func<bool>? getClaudeVisible = null)
     {
         this.director = director;
+        this.setClaudeVisible = setClaudeVisible;
+        this.getClaudeVisible = getClaudeVisible;
         Title = "群聊 · 鱼鱼和大小姐";
         Width = 430;
         Height = 558;
@@ -113,7 +123,7 @@ internal sealed class GroupChatInputWindow : Window
         {
             if (int.TryParse(idleSecondsBox.Text.Trim(), out int v))
             {
-                v = Math.Clamp(v, 8, 3600);
+                v = Math.Clamp(v, 30, 3600);
                 director.Store.IdleSeconds = v;
                 director.Store.Save();
                 if (director.Store.IdleChatter) director.ResetSchedule(Math.Min(v, 30));
@@ -151,7 +161,7 @@ internal sealed class GroupChatInputWindow : Window
             Foreground = Brushes.SlateGray,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
-            ToolTip = "用本机 Edge 无头模式抓取今日热搜（不弹网页），她们聊天时会自然聊起"
+            ToolTip = "抓取百度热搜榜（约 1 秒；失败自动退回本机 Edge 无头抓取），她们聊天时会自然聊起"
         };
         hotTopicsBox.Click += (_, _) =>
         {
@@ -169,6 +179,34 @@ internal sealed class GroupChatInputWindow : Window
         settingsRow.Children.Add(portalBox);
         settingsRow.Children.Add(hotTopicsBox);
 
+        // 热点操作行：刷新 / 换一组 / 状态与失败原因
+        var hotRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 0, 0) };
+        Button SmallButton(string text, Action click)
+        {
+            var b = new Button
+            {
+                Content = text, FontSize = 11.5, Padding = new Thickness(8, 2, 8, 2), MinHeight = 24,
+                Background = Brushes.White, Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x44, 0x55)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD2, 0xC8)), BorderThickness = new Thickness(1), Cursor = Cursors.Hand
+            };
+            b.Click += (_, _) => click();
+            return b;
+        }
+        hotRow.Children.Add(SmallButton("刷新热点", async () =>
+        {
+            var service = director.HotTopics;
+            if (service == null) return;
+            hotStatusText.Text = "正在刷新热点…";
+            await service.ForceRefreshAsync();
+            RefreshHotStatus();
+        }));
+        hotRow.Children.Add(SmallButton("换一组", () =>
+        {
+            director.HotTopics?.Rotate();
+            RefreshHotStatus(prefix: "已换一组 · ");
+        }));
+        hotRow.Children.Add(hotStatusText);
+
         // 第三行：看屏幕（定时截全屏 + 本机 OCR，让她们知道主人在桌面发呆还是在忙别的）
         var screenLabel = new TextBlock
         {
@@ -184,13 +222,13 @@ internal sealed class GroupChatInputWindow : Window
             BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD2, 0xC8)),
             BorderThickness = new Thickness(1),
             VerticalContentAlignment = VerticalAlignment.Center,
-            ToolTip = "每隔多少秒截一次全屏让她们看一眼（20～3600 秒）；截图只存在本机 data/screen-last.png"
+            ToolTip = "每隔多少秒截一次全屏让她们看一眼（60～3600 秒）；截图只存在本机 data/screen-last.png"
         };
         void ApplyScreenSeconds()
         {
             if (int.TryParse(screenSecondsBox.Text.Trim(), out int v))
             {
-                v = Math.Clamp(v, 20, 3600);
+                v = Math.Clamp(v, 60, 3600);
                 director.Store.ScreenIntervalSeconds = v;
                 director.Store.Save();
             }
@@ -206,18 +244,35 @@ internal sealed class GroupChatInputWindow : Window
         var screenSecLabel = new TextBlock { Text = "秒", FontSize = 11.5, Foreground = Brushes.SlateGray, VerticalAlignment = VerticalAlignment.Center };
         screenBox = new CheckBox
         {
-            Content = "看屏幕（截全屏+本地识别）",
+            Content = "看屏",
             IsChecked = director.Store.ScreenAwarenessEnabled,
             FontSize = 12,
             Foreground = Brushes.SlateGray,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
+            Margin = new Thickness(8, 0, 0, 0),
             ToolTip = "定时截全屏并用 Windows 本地 OCR 识别屏幕文字，她们会据此聊主人在干嘛（例如“主人在桌面发呆吗”）；不联网上传"
         };
         screenBox.Click += (_, _) =>
         {
             director.Store.ScreenAwarenessEnabled = screenBox.IsChecked == true;
             director.Store.Save();
+        };
+        claudeBox = new CheckBox
+        {
+            Content = "显示大小姐",
+            IsChecked = getClaudeVisible?.Invoke() ?? director.Store.ClaudeVisible,
+            FontSize = 12,
+            Foreground = Brushes.SlateGray,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            ToolTip = "隐藏大小姐后，可以在这里、鱼鱼右键菜单或托盘菜单里重新显示她"
+        };
+        claudeBox.Click += (_, _) =>
+        {
+            bool show = claudeBox.IsChecked == true;
+            director.Store.ClaudeVisible = show;
+            director.Store.Save();
+            setClaudeVisible?.Invoke(show);
         };
         var screenRow = new StackPanel
         {
@@ -228,11 +283,12 @@ internal sealed class GroupChatInputWindow : Window
         screenRow.Children.Add(screenSecondsBox);
         screenRow.Children.Add(screenSecLabel);
         screenRow.Children.Add(screenBox);
+        screenRow.Children.Add(claudeBox);
 
         historyView = new ScrollViewer
         {
             Content = history,
-            Height = 300,
+            Height = 270,
             Margin = new Thickness(0, 10, 0, 6),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -299,6 +355,7 @@ internal sealed class GroupChatInputWindow : Window
         var content = new StackPanel();
         content.Children.Add(header);
         content.Children.Add(settingsRow);
+        content.Children.Add(hotRow);
         content.Children.Add(screenRow);
         content.Children.Add(historyView);
         content.Children.Add(actions);
@@ -441,6 +498,8 @@ internal sealed class GroupChatInputWindow : Window
 
     internal void ShowInput()
     {
+        RefreshClaudeToggle();
+        RefreshHotStatus();
         if (!IsVisible)
         {
             PositionNearCorner();
@@ -453,6 +512,22 @@ internal sealed class GroupChatInputWindow : Window
             Activate();
         }
         input.Focus();
+    }
+
+    internal void RefreshClaudeToggle()
+    {
+        if (claudeBox != null)
+            claudeBox.IsChecked = getClaudeVisible?.Invoke() ?? director.Store.ClaudeVisible;
+    }
+
+    internal void RefreshHotStatus(string prefix = "")
+    {
+        var service = director.HotTopics;
+        if (service == null) { hotStatusText.Text = "今日热点未启用"; return; }
+        string text = service.StatusText;
+        if (prefix.Length > 0 && service.TotalCount > 0)
+            text = prefix + "当前展示第 " + ((service.Rotation * 4) % service.TotalCount + 1) + " 条起 · 共 " + service.TotalCount + " 条";
+        hotStatusText.Text = text;
     }
 
     internal void ShutdownClose()

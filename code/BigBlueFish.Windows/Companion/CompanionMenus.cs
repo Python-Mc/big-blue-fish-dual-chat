@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using BigBlueFish.Deployment;
 
 namespace BigBlueFish.Windows;
 
@@ -34,6 +35,9 @@ public partial class MainWindow
         var groupChatItem = new MenuItem { Header = "和鱼鱼、大小姐聊天…", Icon = Icon("\uE8BD") };
         groupChatItem.Click += (_, _) => { companionContextMenu.IsOpen = false; OpenGroupChatInput(); };
         companionContextMenu.Items.Add(groupChatItem);
+        var claudeToggle = new MenuItem { Header = "隐藏大小姐", Icon = Icon("\uE8A7") };
+        claudeToggle.Click += (_, _) => { companionContextMenu.IsOpen = false; ToggleClaudeVisible(); };
+        companionContextMenu.Items.Add(claudeToggle);
         var sleep = new MenuItem { Header = "让鱼鱼睡觉", Icon = Icon("\uE708") };
         sleep.Click += (_, _) => { companionContextMenu.IsOpen = false; ManualSleep(!sleeping); };
         companionContextMenu.Opened += (_, _) => sleep.Header = sleeping ? "叫醒鱼鱼" : "让鱼鱼睡觉";
@@ -47,7 +51,7 @@ public partial class MainWindow
         hide.Icon = Icon("\uE8A7");
         hide.Click += (_, _) => { companionContextMenu.IsOpen = false; HideCompanion(); };
         companionContextMenu.Items.Add(hide);
-        companionContextMenu.Opened += (_, _) => { weather.IsEnabled = true; test.IsEnabled = true; };
+        companionContextMenu.Opened += (_, _) => { weather.IsEnabled = true; test.IsEnabled = true; claudeToggle.Header = groupStore?.ClaudeVisible == true ? "隐藏大小姐" : "显示大小姐"; };
     }
 
     private async Task SpeakCompanionWeather()
@@ -156,6 +160,37 @@ public partial class MainWindow
     private void AddCompanionRegionSelectors(Panel panel)
     {
         panel.Children.Add(new TextBlock { Text = "天气地点", Margin = new Thickness(0, 10, 0, 4) });
+        var autoRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var autoBox = new System.Windows.Controls.CheckBox
+        {
+            Content = "启动时自动定位天气（IP 粗略定位）",
+            IsChecked = preferences.WeatherAutoLocate,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        autoBox.Click += (_, _) =>
+        {
+            preferences.WeatherAutoLocate = autoBox.IsChecked == true;
+            SaveCompanion();
+            if (preferences.WeatherAutoLocate) _ = AutoLocateWeatherAsync(true);
+            UpdateWeatherGeoLabel();
+        };
+        var relocate = ModernUI.Button("立即自动定位", () => { _ = AutoLocateWeatherAsync(true); });
+        relocate.MinHeight = 26;
+        relocate.Padding = new Thickness(10, 2, 10, 2);
+        relocate.FontSize = 12;
+        autoRow.Children.Add(autoBox);
+        autoRow.Children.Add(relocate);
+        panel.Children.Add(autoRow);
+        weatherGeoStatusLabel = new TextBlock
+        {
+            Text = weatherGeoStatus.Length > 0 ? weatherGeoStatus : (preferences.WeatherAutoLocate ? "自动定位已开启（IP 粗略定位，仅用于天气）" : "自动定位已关闭，使用下面手动选择的地点"),
+            FontSize = 11.5,
+            Foreground = weatherGeoFailed ? Brushes.Firebrick : Brushes.SlateGray,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        panel.Children.Add(weatherGeoStatusLabel);
         var grid = new Grid();
         for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -217,8 +252,12 @@ public partial class MainWindow
             if (levels[current.LeafLevel].Combo.SelectedItem is not CompanionRegion region) return;
             if (preferences.WeatherRegionCode != region.Code) InvalidateSpeechRequests();
             preferences.WeatherRegionCode = region.Code;
+            preferences.WeatherAutoLocate = false;
             brain.WeatherRegionCode = region.Code;
             SaveCompanion();
+            weatherGeoStatus = "已手动选择：" + CompanionRegions.FullName(region) + "（自动定位已关闭）";
+            weatherGeoFailed = false;
+            UpdateWeatherGeoLabel();
         }
         var selected = CompanionRegions.District(preferences.WeatherRegionCode);
         country.ItemsSource = CompanionRegions.Countries;

@@ -53,7 +53,7 @@ internal sealed class ScreenAwarenessService
             IntPtr fg = CompanionNative.GetForegroundWindow();
             bool desktop = fg == IntPtr.Zero || CompanionNative.IsDesktopWindow(fg);
             CompanionWindowImage? image;
-            try { image = await Task.Run(() => CompanionScreenCapture.CaptureMonitor(fg, 2560), token).ConfigureAwait(false); }
+            try { image = await Task.Run(() => CompanionScreenCapture.CaptureMonitor(fg, 1600), token).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { LastError = "截屏失败：" + e.Message; return false; }
             if (image == null || string.IsNullOrEmpty(image.DataUrl)) { LastError = "截屏失败（可能处于锁屏或安全桌面）"; return false; }
             try { image.SaveJpeg(screenshotPath); }

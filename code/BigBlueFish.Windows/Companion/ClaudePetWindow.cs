@@ -21,7 +21,11 @@ namespace BigBlueFish.Windows;
 /// </summary>
 internal sealed class ClaudePetWindow : Window
 {
-    private static readonly string AssetDirectory = Path.Combine(AppContext.BaseDirectory, "assets", "claude");
+    // v1.2.1：优先使用去贴纸化的干净素材（tools/claude_sprites.py 生成：去粗白边、去漂浮星星爱心、统一身高）。
+    private static readonly string AssetDirectory =
+        Directory.Exists(Path.Combine(AppContext.BaseDirectory, "assets", "claude_v2"))
+            ? Path.Combine(AppContext.BaseDirectory, "assets", "claude_v2")
+            : Path.Combine(AppContext.BaseDirectory, "assets", "claude");
 
     private readonly Func<double> scaleProvider;
     private readonly Func<double> bubbleScaleProvider;
@@ -31,9 +35,12 @@ internal sealed class ClaudePetWindow : Window
 
     private readonly Grid spriteHost = new();
     private readonly Image spriteImage = new() { Stretch = Stretch.Uniform };
+    private readonly System.Windows.Shapes.Ellipse shadow = new() { IsHitTestVisible = false };
+    private readonly ScaleTransform shadowScale = new(1, 1);
     private readonly Border bubble;
     private readonly TextBlock bubbleText;
     private readonly ScaleTransform scaleT = new(1, 1);
+    private readonly SkewTransform skewT = new(0, 0);
     private readonly RotateTransform rotateT = new(0);
     private readonly TranslateTransform translateT = new(0, 0);
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
@@ -111,10 +118,18 @@ internal sealed class ClaudePetWindow : Window
         spriteImage.RenderTransformOrigin = new System.Windows.Point(0.5, 0.94);
         var group = new TransformGroup();
         group.Children.Add(scaleT);
+        group.Children.Add(skewT);
         group.Children.Add(rotateT);
         group.Children.Add(translateT);
         spriteImage.RenderTransform = group;
+        // 脚底柔和接触阴影：让角色“站在桌面上”，而不是飘着的贴纸。
+        shadow.Fill = new RadialGradientBrush(Color.FromArgb(88, 20, 15, 10), Color.FromArgb(0, 20, 15, 10));
+        shadow.HorizontalAlignment = HorizontalAlignment.Center;
+        shadow.VerticalAlignment = VerticalAlignment.Bottom;
+        shadow.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
+        shadow.RenderTransform = shadowScale;
         spriteHost.Background = Brushes.Transparent;
+        spriteHost.Children.Add(shadow);
         spriteHost.Children.Add(spriteImage);
         spriteHost.MouseLeftButtonDown += OnSpriteDown;
         spriteHost.MouseMove += OnSpriteMove;
@@ -158,12 +173,14 @@ internal sealed class ClaudePetWindow : Window
             double oldW = Width, oldH = Height;
             Width = width; Height = height;
             spriteHost.Width = SpriteSize; spriteHost.Height = SpriteSize;
+            shadow.Width = SpriteSize * 0.52; shadow.Height = SpriteSize * 0.075; shadow.Margin = new Thickness(0, 0, 0, SpriteSize * 0.065);
             bubble.MaxWidth = BubbleMaxWidth;
             if (oldW > 0 && oldH > 0) { Left = center - Width / 2; Top = bottom - Height; ClampToWorkArea(); }
         }
         else
         {
             spriteHost.Width = SpriteSize; spriteHost.Height = SpriteSize;
+            shadow.Width = SpriteSize * 0.52; shadow.Height = SpriteSize * 0.075; shadow.Margin = new Thickness(0, 0, 0, SpriteSize * 0.065);
             bubble.MaxWidth = BubbleMaxWidth;
         }
     }
@@ -220,6 +237,17 @@ internal sealed class ClaudePetWindow : Window
             if (!timer.IsEnabled) timer.Start();
         }
         else if (IsVisible) Hide();
+    }
+
+    /// <summary>从隐藏状态恢复前调用：确保窗口没跑到已拔掉的显示器外面，并重置隐藏标记。</summary>
+    internal void PrepareShow()
+    {
+        hidden = false;
+        ClampToWorkArea();
+        double now = clock.Elapsed.TotalSeconds;
+        lastFrame = now;
+        nextSelfPlay = now + 5 + rng.NextDouble() * 5;
+        EnterIdle();
     }
 
     internal void RefreshScale() => ApplyScaleToControls();
@@ -401,6 +429,7 @@ internal sealed class ClaudePetWindow : Window
     private void ResetTransforms()
     {
         scaleT.ScaleX = scaleT.ScaleY = 1;
+        skewT.AngleX = skewT.AngleY = 0;
         rotateT.Angle = 0;
         translateT.X = translateT.Y = 0;
     }
@@ -427,14 +456,24 @@ internal sealed class ClaudePetWindow : Window
             nextSelfPlay = now + 8 + rng.NextDouble() * 14;
             SelfPlay(now);
         }
+        // 阴影随腾空高度缩小变淡，制造“离地—落地”的体积感。
+        double lift = Math.Max(0, -translateT.Y);
+        shadow.Opacity = 0.26 * (1 - Math.Min(0.78, lift / 42));
+        shadowScale.ScaleX = 1 - Math.Min(0.42, lift / 64);
+        shadowScale.ScaleY = 1 - Math.Min(0.30, lift / 80);
     }
 
     private void ApplyIdle(double now, double s)
     {
         ResetTransforms();
-        translateT.Y = -Math.Abs(Math.Sin(now * 1.7)) * 2.4 * s;
-        rotateT.Angle = Math.Sin(now * 1.05) * 1.3;
-        scaleT.ScaleX = scaleT.ScaleY = 1 + Math.Sin(now * 1.7) * 0.007;
+        // 呼吸：胸腔与裙摆轻微伸缩 + 重心左右摇摆 + 头部微倾，避免整张贴图平移的僵硬感。
+        double breath = Math.Sin(now * 1.85);
+        double sway = Math.Sin(now * 0.92);
+        translateT.Y = -Math.Max(0, breath) * 1.8 * s;
+        rotateT.Angle = sway * 1.25;
+        skewT.AngleX = sway * 1.1;
+        scaleT.ScaleY = 1 + breath * 0.016;
+        scaleT.ScaleX = 1 - breath * 0.008;
     }
 
     private void ApplyWalk(double now, double s)
@@ -442,16 +481,19 @@ internal sealed class ClaudePetWindow : Window
         double t = now - modeStart;
         double p = modeDuration <= 0 ? 1 : Math.Clamp(t / modeDuration, 0, 1);
         Left = walkFrom + (walkTo - walkFrom) * p;
-        // Lively little walk cycle: facing flip, 2-step bob, squash & stretch, forward lean.
-        double facing = walkTo < walkFrom ? -1 : 1;
-        double phase = t * 10.5;
+        // 走动时换成前倾奔跑立绘（去白边的干净版），叠加两步一循环的起伏、压扁拉伸与前倾摆动。
+        if (SpritesAvailable("run_away")) SetSprite("run_away");
+        bool goingLeft = walkTo < walkFrom;
+        double phase = t * 11.5;
         double step = Math.Abs(Math.Sin(phase));
         double wave = Math.Sin(phase);
         ResetTransforms();
-        translateT.Y = -step * 14 * s;
-        rotateT.Angle = facing * 3 + wave * 6;
-        scaleT.ScaleY = 1 + wave * 0.05;
-        scaleT.ScaleX = facing * (1 - wave * 0.04);
+        translateT.Y = -step * 12 * s;
+        rotateT.Angle = (goingLeft ? 1 : -1) * 2 + wave * 4.5;
+        skewT.AngleX = wave * 3.2;
+        scaleT.ScaleY = 1 + step * 0.035;
+        // run_away 原画朝左：向左走时保持原方向(+1)，向右走时镜像(-1)。
+        scaleT.ScaleX = (goingLeft ? 1 : -1) * (1 - step * 0.025);
         if (p >= 1)
         {
             ResetTransforms();

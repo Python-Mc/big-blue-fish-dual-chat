@@ -92,6 +92,7 @@ internal sealed class CompanionPreferences
     [JsonIgnore] public bool McpWakeOnClick { get => AgentRespondToClick; set => AgentRespondToClick = value; }
     [JsonIgnore] public bool McpWakeOnDrag { get => AgentRespondToDrag; set => AgentRespondToDrag = value; }
     public string WeatherRegionCode { get; set; } = CompanionRegions.DefaultCode;
+    public bool WeatherAutoLocate { get; set; } = true;
     public double Scale { get; set; } = 1;
     public double BubbleScale { get; set; } = 1;
     public int SpeechMinMinutes { get; set; } = 10;
@@ -155,9 +156,14 @@ internal sealed class CompanionPreferences
         )
             try
             {
-                var s = JsonSerializer.Deserialize<CompanionPreferences>(File.ReadAllText(p));
+                string raw = File.ReadAllText(p);
+                var s = JsonSerializer.Deserialize<CompanionPreferences>(raw);
                 if (s != null)
                 {
+                    // 旧版没有 WeatherAutoLocate 字段：如果旧用户已经手动选过非默认地点，保留其选择并关闭自动定位。
+                    if (!raw.Contains("\"WeatherAutoLocate\"", StringComparison.Ordinal)
+                        && CompanionRegions.District(s.WeatherRegionCode).Code != CompanionRegions.DefaultCode)
+                        s.WeatherAutoLocate = false;
 #if COMPANION_SAFE
                     s.McpEnabled = false;
                     s.PuppetMode = false;
